@@ -2138,3 +2138,25 @@ test.skipIf(!available)("未激活的公告模块保留同步命令，销毁时�
     else Bun.env.LOTUS_NOTICE_SCHEDULE_CONFIG = previous;
   }
 });
+
+test.skipIf(!available)("opaque operator publishes its own author key without numeric QQ or fake master", async () => {
+  const { createProfileStore } = await import("@lotus-yunzai/account");
+  const { issueScopedBusinessIdentity } = await import("../../lib/scoped-business-identity.ts");
+  const root = await mkdtemp(join(tmpdir(), "notice-scoped-authority-"));
+  const principal = "a".repeat(64), storageOwnerKey = `qqbot_${principal}`;
+  let current = true;
+  const base = { principal, storageOwnerKey, realmKey: "b".repeat(64), conversationKey: "room", authRevision: "v1",
+    dataRoot: root, store: createProfileStore(join(root, "profiles")), signal: new AbortController().signal, current: () => current };
+  const ordinary = issueScopedBusinessIdentity(base), operator = issueScopedBusinessIdentity({ ...base, permissions: ["host-maintenance"] });
+  const commands = createNoticePlugin(() => redis).commands;
+  try {
+    expect(await commands["#发布公告"]!("opaque text", { isMaster: true, profileOwner: ordinary })).toContain("主人");
+    expect(await commands["#发布公告"]!("opaque text", { isMaster: false, profileOwner: operator })).toContain("opaque text");
+    const record = await createNoticeStore(redis!).current();
+    expect(record?.creator).toBe(storageOwnerKey);
+    expect(await commands["#公告"]!("", { isMaster: false })).toContain("opaque text");
+    current = false;
+    expect(await commands["#编辑公告"]!("changed", { isMaster: false, profileOwner: operator })).toContain("主人");
+    expect((await createNoticeStore(redis!).current())?.content).toBe("opaque text");
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

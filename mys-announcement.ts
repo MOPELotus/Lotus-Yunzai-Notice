@@ -1,3 +1,5 @@
+import { mayMaintainNotice, noticeCurrent } from "./authority.ts";
+import type { ScopedBusinessIdentity } from "../../lib/scoped-business-identity.ts";
 import { createTranslator as createTextTranslator } from "../../packages/i18n/index.ts";
 import messageCatalog from "./i18n/zh-CN.json";
 const $t = createTextTranslator("notice", messageCatalog.messages);
@@ -16,6 +18,7 @@ export type OfficialNoticeReply = NoticeDeliveryReply | CommandForward;
 
 interface Context {
   readonly isMaster: boolean;
+  readonly profileOwner?: ScopedBusinessIdentity;
   readonly isDelegated?: boolean;
   readonly authorizeOfficialNoticePush?: () => boolean;
   readonly message_type?: string;
@@ -259,11 +262,11 @@ export function createOfficialAnnouncements(
     return async (argument: string, context: Context) => {
       if (argument.trim()) return $t("mys-announcement.text_f40e1d7191", { "command": command });
       if (context.isDelegated) return $t("mys-announcement.text_69effc2871", { "command": command });
-      const authorized = context.authorizeOfficialNoticePush?.() ?? context.isMaster;
+      const authorized = context.profileOwner !== undefined ? mayMaintainNotice(context) : context.authorizeOfficialNoticePush?.() ?? context.isMaster;
       if (authorized !== true) return $t("mys-announcement.text_c6fe4f2b60", { "label": label });
       if (!getRedis()) return $t("mys-announcement.text_9579dede53");
       const report = await run(selected, channels, before);
-      if (!report || active.aborted) return $t("mys-announcement.text_eea71bdc52", { "label": label });
+      if (!noticeCurrent(context) || !report || active.aborted) return $t("mys-announcement.text_eea71bdc52", { "label": label });
       const summary = $t("mys-announcement.text_247ba41fa0", { "confirmed": report.confirmed, "rejected": report.rejected, "unknown": report.unknown, "skipped": report.skipped, "failed": report.failed });
       return before ? $t("mys-announcement.text_3ab11af5c4", { "summary": summary }) : summary;
     };
@@ -429,7 +432,7 @@ ${url}`;
         const configure = async (argument: string, context: Context) => {
           if (argument.trim()) return $t("mys-announcement.text_2f0664f20c", { "name": name, "action": action, "label": label });
           if (context.message_type !== "group") return $t("mys-announcement.text_3f71e29e87");
-          if (context.isMaster !== true && context.member?.is_admin !== true && context.member?.is_owner !== true) {
+          if (!mayMaintainNotice(context) && context.member?.is_admin !== true && context.member?.is_owner !== true) {
             return $t("mys-announcement.text_48d1700d89", { "label": label });
           }
           const botId = numberId(context.self_id);
@@ -438,6 +441,7 @@ ${url}`;
           const redis = getRedis();
           if (!redis) return $t("mys-announcement.text_9579dede53");
           try {
+            if (!noticeCurrent(context)) throw new DOMException("notice-authority-revoked", "AbortError");
             await redis.eval("return redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])", {
               keys: [keyFor(game, kind)], arguments: [keyForTarget({ botId, groupId }), value],
             });

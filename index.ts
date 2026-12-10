@@ -1,3 +1,5 @@
+import { mayMaintainNotice, verifyNoticeAuthority } from "./authority.ts";
+import type { ScopedBusinessIdentity } from "../../lib/scoped-business-identity.ts";
 import { createTranslator as createTextTranslator } from "../../packages/i18n/index.ts";
 import messageCatalog from "./i18n/zh-CN.json";
 const $t = createTextTranslator("notice", messageCatalog.messages);
@@ -16,6 +18,7 @@ import { createNoticeStore, type Notice, type NoticeRedis } from "./store.ts";
 
 interface CommandContext {
   readonly isMaster: boolean;
+  readonly profileOwner?: ScopedBusinessIdentity;
   readonly user_id?: number;
   readonly message?: string | readonly InboundNoticeSegment[];
   readonly raw_message?: string;
@@ -76,7 +79,11 @@ function historyNode(item: Notice): NoticeReply {
 }
 
 function owner(handler: Handler): Handler {
-  return (argument, context) => context?.isMaster === true ? handler(argument, context) : $t("index.text_2a41f2574e");
+  return async (argument, context) => {
+    if (!mayMaintainNotice(context)) return $t("index.text_2a41f2574e");
+    const result = await handler(argument, context);
+    return mayMaintainNotice(context) ? result : $t("index.text_2a41f2574e");
+  };
 }
 
 function hostRedis() {
@@ -105,7 +112,9 @@ export function createNoticePlugin(
   async function writeNotice(store: Store, content: NoticeReply, context: CommandContext, creator?: string): Promise<NoticeReply> {
     const editing = creator === undefined;
     const verb = editing ? $t("index.text_0518365699") : $t("index.text_b61f333b91");
+    verifyNoticeAuthority(context);
     const result = await store.write(content, creator);
+    verifyNoticeAuthority(context);
     if (result.state === "missing") return $t("index.text_be2e7e55bb");
     if (result.state === "rejected") return $t("index.text_f4505d0f9f", { "verb": verb });
     if (result.state !== "confirmed") return $t("index.text_e69631bde8", { "verb": verb });
@@ -153,11 +162,11 @@ export function createNoticePlugin(
     },
 
     "#公告帮助": (_argument: string, context: CommandContext) =>
-      context?.isMaster === true ? [memberHelp, ownerHelp, ...(deliveryHost ? [ownerDeliveryHelp] : [])].join("\n") : memberHelp,
+      mayMaintainNotice(context) ? [memberHelp, ownerHelp, ...(deliveryHost ? [ownerDeliveryHelp] : [])].join("\n") : memberHelp,
 
     [publishCommand]: owner((argument, context) => {
-      const creator = context.user_id;
-      if (!creator || !Number.isSafeInteger(creator) || creator < 1) return $t("index.text_860106d549");
+      const creator = context.profileOwner?.owner ?? context.user_id;
+      if (!creator || (typeof creator === "number" && (!Number.isSafeInteger(creator) || creator < 1))) return $t("index.text_860106d549");
       const parsed = parseNoticeInput(publishCommand, argument, context.message, true);
       if ("error" in parsed) return parsed.error;
       return withStore((store) => writeNotice(store, parsed.content, context, String(creator)));

@@ -1,3 +1,5 @@
+import { mayMaintainNotice, verifyNoticeAuthority } from "./authority.ts";
+import type { ScopedBusinessIdentity } from "../../lib/scoped-business-identity.ts";
 import { createTranslator as createTextTranslator } from "../../packages/i18n/index.ts";
 import messageCatalog from "./i18n/zh-CN.json";
 const $t = createTextTranslator("notice", messageCatalog.messages);
@@ -7,6 +9,8 @@ import { createTargetStore, selectNoticeGroups, validTargetId, type GroupList } 
 
 interface Context {
   readonly isMaster: boolean;
+  readonly profileOwner?: ScopedBusinessIdentity;
+  readonly isDelegated?: boolean;
   readonly message_type?: "group" | "private" | "terminal";
   readonly group_id?: number;
   readonly self_id?: number;
@@ -40,7 +44,7 @@ export function createTargetCommands(getRedis: () => NoticeRedis | undefined, ho
   return commands;
 
   async function manageAccounts(action: "列表" | "状态" | "启用" | "禁用" | "配置" | "统计", argument: string, context: Context) {
-    if (context?.isMaster !== true) return $t("target-commands.text_915de97163");
+    if (!mayMaintainNotice(context)) return $t("target-commands.text_915de97163");
     const redis = getRedis();
     if (!redis) return $t("target-commands.text_9579dede53");
     const accounts = online();
@@ -52,6 +56,7 @@ export function createTargetCommands(getRedis: () => NoticeRedis | undefined, ho
 
     try {
       if (action === "启用" || action === "禁用") {
+        verifyNoticeAuthority(context);
         const changed = await store.setAccounts(ids, "enabled", action === "启用");
         return $t("target-commands.text_4f7084b2e7", { "action": action, "changed": changed, "length": ids.length });
       }
@@ -62,6 +67,7 @@ export function createTargetCommands(getRedis: () => NoticeRedis | undefined, ho
         if (setting === "启用" || setting === "禁用") {
           const choice = /^(true|是|启用)$/iu.test(raw);
           if (!choice && !/^(false|否|禁用)$/iu.test(raw)) return $t("target-commands.text_7b0380bcab");
+          verifyNoticeAuthority(context);
           await store.setAccounts([account], "enabled", setting === "启用" ? choice : !choice);
         } else if (setting === "间隔" || setting === "重试") {
           const value = /^\d+$/u.test(raw) ? Number(raw) : NaN;
@@ -69,6 +75,7 @@ export function createTargetCommands(getRedis: () => NoticeRedis | undefined, ho
           if (!Number.isInteger(value) || value < low || value > high) {
             return setting === "间隔" ? $t("target-commands.text_4eda866eb1") : $t("target-commands.text_7b7ff0558a");
           }
+          verifyNoticeAuthority(context);
           await store.setAccounts([account], setting === "间隔" ? "pushInterval" : "retryCount", value);
         } else return $t("target-commands.text_c30c5a839c");
         const saved = $t("target-commands.text_71b2703fe8", { "account": account });
@@ -112,7 +119,7 @@ export function createTargetCommands(getRedis: () => NoticeRedis | undefined, ho
   }
 
   async function manage(list: GroupList, scope: "全局" | "账号", argument: string, context: Context) {
-    if (context?.isMaster !== true) return $t("target-commands.text_0cd46e0310");
+    if (!mayMaintainNotice(context)) return $t("target-commands.text_0cd46e0310");
 
     const words = argument.trim().split(/\s+/u);
     let account: string | undefined;
@@ -147,6 +154,7 @@ export function createTargetCommands(getRedis: () => NoticeRedis | undefined, ho
         const ids = [...new Set(groups.flatMap((entries) =>
           entries.map(({ id }) => contextId(id)).filter((id): id is string => id !== undefined)))];
         if (!ids.length) return $t("target-commands.text_860101a471");
+        verifyNoticeAuthority(context);
         const affected = await store.change(list, action === "添加" ? "add" : "remove", ids);
         return $t("target-commands.text_d4363e1d93", { "title": title, "action": action, "affected": affected });
       }
@@ -158,7 +166,8 @@ export function createTargetCommands(getRedis: () => NoticeRedis | undefined, ho
       if (!ids.length || !ids.every(validTargetId)) return $t("target-commands.text_932fbd78e8");
       if (ids.length > 200) return $t("target-commands.text_dfe9ccba64");
 
-      const affected = await store.change(list, action === "添加" ? "add" : "remove", ids, account);
+      verifyNoticeAuthority(context);
+        const affected = await store.change(list, action === "添加" ? "add" : "remove", ids, account);
       return $t("target-commands.text_9a53ab89f7", { "title": title, "action": action, "affected": affected });
     } catch {
       return $t("target-commands.text_a339af3054");

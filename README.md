@@ -60,3 +60,5 @@ scheduleTime: "8:00-8:30"
 原神列表可读取旧部署的 `plugins/genshin/resources/html/mysNews-list/蒙德.png` 或迁移至 `data/genshin/resources/html/mysNews-list/蒙德.png`。同游戏授权页眉也可放入 `data/notice/miyoushe/<gs|sr|zzz>/header.png`。缺图时保留原模板的素白页眉。
 
 本模块独立实现，兼容旧 `notice-plugin` 的 Redis 键和指令。格式参考 tttfff/notice-plugin 的 MIT 版本 `92a3f53ca227a02e3b27e66e837c68c833ec6859`。
+
+QQBot 的公告发布、编辑与目标管理支持宿主明确授予的维护权限；公告作者使用独立身份键，不借用数字 QQ。公开公告和米游社查询保持开放，协议订阅按各平台实际投递能力接入。
