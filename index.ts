@@ -1,3 +1,5 @@
+import { protocolNoticeInput, protocolNoticeOutput, noticeCreatorLabel } from "./protocol-content.ts";
+import type { ProtocolIncomingMessage } from "../../lib/adapters/optional-protocol.ts";
 import { mayMaintainNotice, verifyNoticeAuthority } from "./authority.ts";
 import type { ScopedBusinessIdentity } from "../../lib/scoped-business-identity.ts";
 import { createTranslator as createTextTranslator } from "../../packages/i18n/index.ts";
@@ -19,6 +21,8 @@ import { createNoticeStore, type Notice, type NoticeRedis } from "./store.ts";
 interface CommandContext {
   readonly isMaster: boolean;
   readonly profileOwner?: ScopedBusinessIdentity;
+  readonly protocolMessage?: ProtocolIncomingMessage;
+  readonly readCharacterGalleryImages?: () => Promise<readonly (Uint8Array | undefined)[] | "too-many">;
   readonly user_id?: number;
   readonly message?: string | readonly InboundNoticeSegment[];
   readonly raw_message?: string;
@@ -64,14 +68,14 @@ const ownerDeliveryHelp = [
 function format(item: Notice, title: string, prefix = ""): NoticeReply {
   const heading = [`【${title}】 ${item.id}`, item.timestamp];
   if (item.status) heading.push($t("index.text_7ca7f03d80", { "status": item.status }));
-  heading.push($t("index.text_3ae64658f7", { "creator": item.creator }));
+  heading.push($t("index.text_3ae64658f7", { "creator": noticeCreatorLabel(item.creator) }));
   return decorateNotice(item.content, item.segments, prefix + heading.join("\n") + "\n");
 }
 
 function historyNode(item: Notice): NoticeReply {
   const heading = [`ID: ${item.id}`];
   if (item.status) heading.push($t("index.text_2b70c269ae", { "status": item.status }));
-  heading.push($t("index.text_55a1d9bcb5", { "creator": item.creator }), $t("index.text_a294d065ef", { "timestamp": item.timestamp }), "----------");
+  heading.push($t("index.text_55a1d9bcb5", { "creator": noticeCreatorLabel(item.creator) }), $t("index.text_a294d065ef", { "timestamp": item.timestamp }), "----------");
   return [
     { type: "text", text: heading.join("\n") + "\n" },
     ...(item.segments ?? [{ type: "text", text: item.content } as const]),
@@ -164,16 +168,16 @@ export function createNoticePlugin(
     "#公告帮助": (_argument: string, context: CommandContext) =>
       mayMaintainNotice(context) ? [memberHelp, ownerHelp, ...(deliveryHost ? [ownerDeliveryHelp] : [])].join("\n") : memberHelp,
 
-    [publishCommand]: owner((argument, context) => {
+    [publishCommand]: owner(async (argument, context) => {
       const creator = context.profileOwner?.owner ?? context.user_id;
       if (!creator || (typeof creator === "number" && (!Number.isSafeInteger(creator) || creator < 1))) return $t("index.text_860106d549");
-      const parsed = parseNoticeInput(publishCommand, argument, context.message, true);
+      const parsed = await protocolNoticeInput(publishCommand, argument, context, true);
       if ("error" in parsed) return parsed.error;
       return withStore((store) => writeNotice(store, parsed.content, context, String(creator)));
     }),
 
-    "#编辑公告": owner((argument, context) => {
-      const parsed = parseNoticeInput("#编辑公告", argument, context.message);
+    "#编辑公告": owner(async (argument, context) => {
+      const parsed = await protocolNoticeInput("#编辑公告", argument, context);
       if ("error" in parsed) return parsed.error;
       return withStore((store) => writeNotice(store, parsed.content, context));
     }),
@@ -183,15 +187,23 @@ export function createNoticePlugin(
   } satisfies Record<string, (argument: string, context: CommandContext) => NoticeReply | HistoryForward | Promise<NoticeReply | HistoryForward>>;
 
   const targetCommands = Object.assign(createTargetCommands(getRedis, deliveryHost), commands);
+  const protocolCommands = Object.fromEntries(Object.entries(targetCommands).map(([name, handler]) => {
+    const invoke = handler as (argument: string, context: CommandContext) => unknown;
+    return [name, (argument = "", context?: CommandContext) => {
+      const result = invoke(argument, context!);
+      if (!context?.protocolMessage) return result;
+      return result instanceof Promise ? result.then(protocolNoticeOutput) : protocolNoticeOutput(result);
+    }];
+  })) as unknown as typeof targetCommands;
   const fallback: NoticeFallback = (_message, context) => {
     const argument = adjacentPublishArgument(context.normalizedMessage);
     if (argument === undefined || signal?.aborted) return;
-    return commands[publishCommand](argument, context);
+    return protocolCommands[publishCommand](argument, context);
   };
-  if (!deliveryHost) return { commands: targetCommands, fallback };
+  if (!deliveryHost) return { commands: protocolCommands, fallback };
 
   let pushing = false;
-  return { fallback, commands: Object.assign(targetCommands, {
+  return { fallback, commands: Object.assign(protocolCommands, {
     "#推送公告": owner(async (argument, context) => {
       if (argument.trim()) return $t("index.text_d5656aa9ea");
       if (context.isDelegated) return $t("index.text_51b5f40228");

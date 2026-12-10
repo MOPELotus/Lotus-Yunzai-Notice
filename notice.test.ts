@@ -2145,7 +2145,7 @@ test.skipIf(!available)("opaque operator publishes its own author key without nu
   const root = await mkdtemp(join(tmpdir(), "notice-scoped-authority-"));
   const principal = "a".repeat(64), storageOwnerKey = `qqbot_${principal}`;
   let current = true;
-  const base = { principal, storageOwnerKey, realmKey: "b".repeat(64), conversationKey: "room", authRevision: "v1",
+  const base = { principal, storageOwnerKey, realmKey: "b".repeat(64), conversationKey: "room", authRevision: "v1", protocolActor: "synthetic-actor",
     dataRoot: root, store: createProfileStore(join(root, "profiles")), signal: new AbortController().signal, current: () => current };
   const ordinary = issueScopedBusinessIdentity(base), operator = issueScopedBusinessIdentity({ ...base, permissions: ["host-maintenance"] });
   const commands = createNoticePlugin(() => redis).commands;
@@ -2154,9 +2154,46 @@ test.skipIf(!available)("opaque operator publishes its own author key without nu
     expect(await commands["#发布公告"]!("opaque text", { isMaster: false, profileOwner: operator })).toContain("opaque text");
     const record = await createNoticeStore(redis!).current();
     expect(record?.creator).toBe(storageOwnerKey);
-    expect(await commands["#公告"]!("", { isMaster: false })).toContain("opaque text");
+    expect(await commands["#公告"]!()).toContain("opaque text");
+    expect(await commands["#公告"]!()).toContain("QQBot 操作者");
+    expect(await commands["#公告"]!()).not.toContain(storageOwnerKey);
     current = false;
     expect(await commands["#编辑公告"]!("changed", { isMaster: false, profileOwner: operator })).toContain("主人");
     expect((await createNoticeStore(redis!).current())?.content).toBe("opaque text");
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test.skipIf(!available)("QQBot notice attachments persist bounded inline data and all public output paths decode bytes without opening URLs", async () => {
+  const { createProfileStore } = await import("@lotus-yunzai/account");
+  const { issueScopedBusinessIdentity } = await import("../../lib/scoped-business-identity.ts");
+  const { protocolConversationKey } = await import("../../lib/adapters/optional-protocol.ts");
+  const root = await mkdtemp(join(tmpdir(), "notice-protocol-media-"));
+  const principal = "e".repeat(64), storageOwnerKey = `qqbot_${principal}`;
+  const protocolMessage = { scope: { adapter: "qqbot", instance: "bot", account: "app" }, conversation: { kind: "private" as const, id: "room" },
+    actor: "operator", messageId: "request", parts: [] };
+  const cap = issueScopedBusinessIdentity({ principal, storageOwnerKey, realmKey: "a".repeat(64), conversationKey: protocolConversationKey(protocolMessage),
+    protocolActor: protocolMessage.actor, authRevision: "v1", dataRoot: root, store: createProfileStore(join(root, "profiles")),
+    signal: new AbortController().signal, current: () => true, permissions: ["host-maintenance"] });
+  const image = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jFSQAAAAASUVORK5CYII=", "base64");
+  const commands = createNoticePlugin(() => redis).commands;
+  const publicContext = { isMaster: false, protocolMessage };
+  const context = { ...publicContext, profileOwner: cap, message: [{ type: "text", text: "#发布公告 附件正文" },
+    { type: "image", protocol_id: "provider-image" }], async readCharacterGalleryImages() { return [image]; } };
+  try {
+    const reply = await commands["#发布公告"]!("附件正文", context);
+    expect(reply as unknown).toContainEqual({ type: "image", file: image });
+    const current = await createNoticeStore(redis!).current();
+    expect(current?.creator).toBe(storageOwnerKey);
+    expect(current?.segments).toContainEqual({ type: "image", file: `base64://${image.toString("base64")}` });
+    const query = commands["#公告"] as (argument: string, context: typeof publicContext) => unknown;
+    expect(await query("", publicContext)).toContainEqual({ type: "image", file: image });
+    const id = current!.id;
+    expect(await commands["#发布公告"]!("附件正文", { ...context, readCharacterGalleryImages: undefined })).toContain("附件");
+    expect((await createNoticeStore(redis!).current())?.id).toBe(id);
+    await createNoticeStore(redis!).write([{ type: "text", text: "外链正文" }, { type: "image", file: "https://example.org/original.png" }], "42");
+    expect(await query("", publicContext)).toContainEqual({ type: "text", text: "原公告图片链接：https://example.org/original.png" });
+    const history = await (commands["#全部历史公告"] as (argument: string, context: typeof publicContext) => Promise<{ nodes: unknown[] }>)("", publicContext);
+    expect(JSON.stringify(history.nodes)).not.toContain("base64://");
+    expect(history.nodes.some(node => Array.isArray(node) && node.some(part => part.type === "image" && part.file instanceof Uint8Array))).toBe(true);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
