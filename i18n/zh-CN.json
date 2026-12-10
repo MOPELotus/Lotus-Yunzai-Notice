@@ -4,6 +4,10 @@
   "namespace": "notice",
   "description": "订阅推送",
   "sections": {
+    "scoped": {
+      "description": "协议会话内的公告订阅、推送权限及图文投递提示",
+      "source": "plugins/notice/scoped-module.ts"
+    },
     "content": {
       "description": "公告内容解析、格式校验与图文编码模块",
       "source": "plugins/notice/content.ts"
@@ -382,6 +386,23 @@
     "scoped.attachment-unavailable": "当前附件未能安全读取，请重新发送图片后再发布公告。"
   },
   "parameters": {
+    "scoped.subscribed": {
+      "game": "游戏名称，当前公告订阅时为空",
+      "kind": "订阅内容类型",
+      "state": "订阅开启或关闭状态"
+    },
+    "scoped.feed-post": {
+      "game": "游戏名称",
+      "kind": "官方内容类型",
+      "title": "官方内容标题",
+      "url": "官方内容链接"
+    },
+    "scoped.push-summary": {
+      "sent": "已确认投递的内容条数"
+    },
+    "scoped.legacy-image-link": {
+      "url": "原公告中保留的图片链接"
+    },
     "content.text_52b72bd39c": {
       "maxTextCharacters": "最大字符数上限"
     },
