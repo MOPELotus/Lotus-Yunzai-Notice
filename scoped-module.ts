@@ -195,6 +195,7 @@ export function createScopedNoticeModule(scope: ScopedBusinessIdentity, options:
     await context.reply(protocolNoticeOutput(message) as MessageReply, false, replyConfirmationOptions(context, () => { delivered = true; }));
     return delivered ? $t("scoped.custom-delivered") : $t("scoped.custom-unknown");
   };
+  for (const alias of Object.keys(aliases)) if (alias in commands || aliases[alias] === alias) delete aliases[alias];
   return { ...base, name: "@lotus-yunzai/notice", commands, aliases, protocolTasks: { "notice.official-feed": worker },
     async fallback(message, context) {
       const subscription = legacyMysSubscription(context.normalizedMessage);

@@ -6,7 +6,7 @@ import { createProfileStore } from "@lotus-yunzai/account";
 import { lockFile } from "../../lib/file-lock.ts";
 import { issueScopedBusinessIdentity } from "../../lib/scoped-business-identity.ts";
 import type { MessageReply } from "../../lib/messages.ts";
-import type { CommandContext } from "../../lib/commands.ts";
+import { CommandRegistry, type CommandContext } from "../../lib/commands.ts";
 import type { ProtocolBusinessSubscription } from "../../lib/protocol-business-tasks.ts";
 import { createScopedNoticeModule } from "./scoped-module.ts";
 
@@ -27,6 +27,7 @@ test("scoped notice subscriptions deliver only new official posts, persist attem
     source: async (_game, active, kind) => { expect(active.aborted).toBe(false); expect(kind).toBe("notice"); requests++;
       return [{ id: identifier, title: "synthetic official post", created: Math.floor(time / 1000) }, { id: "100", title: "old", created: 1 }]; } };
   let module = createScopedNoticeModule(scope, options);
+  new CommandRegistry().registerModule(module);
   try {
     expect(await module.commands["#原神开启公告推送"]!("", { ...context, profileOwner: { ...scope }, isMaster: true })).toContain("管理员");
     expect(subscription).toBeUndefined();
